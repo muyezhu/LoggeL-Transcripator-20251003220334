@@ -1,5 +1,6 @@
 import os
 import tempfile
+import requests
 from typing import Union
 from telegram import Update
 from telegram.ext import (
@@ -9,21 +10,21 @@ from telegram.ext import (
     filters,
     ContextTypes,
 )
-from groq import Groq
 from dotenv import load_dotenv
 
 # Load environment variables from .env file
 load_dotenv()
 
-# Initialize Groq client
-groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
-
-# Telegram bot token
+# API keys
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 
 # Constants
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25MB in bytes
 MAX_MESSAGE_LENGTH = 4096
+CEREBRAS_API_URL = "https://api.cerebras.ai/v1/chat/completions"
+GROQ_API_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -39,19 +40,26 @@ def split_message(message: str, max_length: int = MAX_MESSAGE_LENGTH) -> list[st
 
 
 def transcribe_audio(file_path: str) -> str:
-    """Transcribe the audio file using Groq's API."""
+    """Transcribe the audio file using Groq's API directly."""
+    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
     with open(file_path, "rb") as file:
-        transcription = groq_client.audio.transcriptions.create(
-            file=(file_path, file.read()),
-            model="whisper-large-v3",
-            response_format="text",
-            temperature=0.0,
-        )
-    return transcription
+        files = {
+            "file": (os.path.basename(file_path), file),
+            "model": (None, "whisper-large-v3"),
+            "response_format": (None, "text"),
+            "temperature": (None, "0.0"),
+        }
+        response = requests.post(GROQ_API_URL, headers=headers, files=files)
+        response.raise_for_status()
+    return response.text
 
 
 def improve_transcription(transcription: str) -> str:
-    """Improve the transcription using Groq's language model."""
+    """Improve the transcription using Cerebras's language model."""
+    headers = {
+        "Authorization": f"Bearer {CEREBRAS_API_KEY}",
+        "Content-Type": "application/json",
+    }
     prompt = f"""
     Task: Improve the following transcription
     Instructions:
@@ -66,18 +74,22 @@ def improve_transcription(transcription: str) -> str:
 
     Improved transcription:
     """
-
-    completion = groq_client.chat.completions.create(
-        model="meta-llama/llama-4-maverick-17b-128e-instruct",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-    )
-
-    return completion.choices[0].message.content
+    data = {
+        "model": "llama-4-scout-17b-16e-instruct",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.3,
+    }
+    response = requests.post(CEREBRAS_API_URL, headers=headers, json=data)
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
 
 
 def generate_summary(transcription: str) -> str:
-    """Generate a summary of the transcription using Groq's language model."""
+    """Generate a summary of the transcription using Cerebras's language model."""
+    headers = {
+        "Authorization": f"Bearer {CEREBRAS_API_KEY}",
+        "Content-Type": "application/json",
+    }
     prompt = f"""
     Task: Summarize the following transcription
     Instructions:
@@ -88,20 +100,20 @@ def generate_summary(transcription: str) -> str:
     5. Ensure the summary is coherent and easy to understand
     6. Use the same language that is used in the transcript (english, german, spanish, ...).
     7. ONLY RETURN THE SUMMARY.
-    
+
     Transcription:
     {transcription}
 
     Summary:
     """
-
-    completion = groq_client.chat.completions.create(
-        model="meta-llama/llama-4-maverick-17b-128e-instruct",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.5,
-    )
-
-    return completion.choices[0].message.content
+    data = {
+        "model": "llama-4-scout-17b-16e-instruct",
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.5,
+    }
+    response = requests.post(CEREBRAS_API_URL, headers=headers, json=data)
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
 
 
 async def process_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -156,8 +168,10 @@ def main() -> None:
     """Set up and run the bot."""
     if not TELEGRAM_BOT_TOKEN:
         raise ValueError("TELEGRAM_BOT_TOKEN is not set in the .env file")
-    if not os.getenv("GROQ_API_KEY"):
+    if not GROQ_API_KEY:
         raise ValueError("GROQ_API_KEY is not set in the .env file")
+    if not CEREBRAS_API_KEY:
+        raise ValueError("CEREBRAS_API_KEY is not set in the .env file")
 
     application = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
 
