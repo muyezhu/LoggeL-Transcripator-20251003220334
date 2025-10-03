@@ -1,22 +1,28 @@
 import os
 import tempfile
 from typing import Union
+
+import requests
+from dotenv import load_dotenv
 from telegram import Update
 from telegram.ext import (
     Application,
     CommandHandler,
+    ContextTypes,
     MessageHandler,
     filters,
-    ContextTypes,
 )
-from groq import Groq
-from dotenv import load_dotenv
 
 # Load environment variables from .env file
 load_dotenv()
 
-# Initialize Groq client
-groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+# API keys and endpoints
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+GROQ_API_BASE_URL = "https://api.groq.com/openai/v1"
+
+CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY")
+CEREBRAS_API_BASE_URL = "https://api.cerebras.ai/v1"
+CEREBRAS_MODEL = os.getenv("CEREBRAS_MODEL", "llama3.1-70b")
 
 # Telegram bot token
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
@@ -39,19 +45,78 @@ def split_message(message: str, max_length: int = MAX_MESSAGE_LENGTH) -> list[st
 
 
 def transcribe_audio(file_path: str) -> str:
-    """Transcribe the audio file using Groq's API."""
+    """Transcribe the audio file using Groq's API via direct HTTP requests."""
+    if not GROQ_API_KEY:
+        raise ValueError("GROQ_API_KEY is not set in the .env file")
+
     with open(file_path, "rb") as file:
-        transcription = groq_client.audio.transcriptions.create(
-            file=(file_path, file.read()),
-            model="whisper-large-v3",
-            response_format="text",
-            temperature=0.0,
+        files = {"file": (os.path.basename(file_path), file, "application/octet-stream")}
+        data = {
+            "model": "whisper-large-v3",
+            "response_format": "text",
+            "temperature": "0",
+        }
+
+        response = requests.post(
+            f"{GROQ_API_BASE_URL}/audio/transcriptions",
+            headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
+            files=files,
+            data=data,
+            timeout=300,
         )
-    return transcription
+    response.raise_for_status()
+
+    content_type = response.headers.get("Content-Type", "")
+    if "application/json" in content_type:
+        return response.json().get("text", "").strip()
+    return response.text.strip()
+
+
+def cerebras_chat_completion(prompt: str, temperature: float) -> str:
+    """Call the Cerebras chat completion API with the provided prompt."""
+    if not CEREBRAS_API_KEY:
+        raise ValueError("CEREBRAS_API_KEY is not set in the .env file")
+
+    payload = {
+        "model": CEREBRAS_MODEL,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are a helpful assistant that writes polished, well-structured "
+                    "responses while preserving the speaker's intent."
+                ),
+            },
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": temperature,
+    }
+
+    response = requests.post(
+        f"{CEREBRAS_API_BASE_URL}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {CEREBRAS_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json=payload,
+        timeout=60,
+    )
+    response.raise_for_status()
+
+    data = response.json()
+    choices = data.get("choices", [])
+    if not choices:
+        raise ValueError("No choices returned from Cerebras API")
+
+    message = choices[0].get("message", {})
+    content = message.get("content", "").strip()
+    if not content:
+        raise ValueError("Empty response content from Cerebras API")
+    return content
 
 
 def improve_transcription(transcription: str) -> str:
-    """Improve the transcription using Groq's language model."""
+    """Improve the transcription using Cerebras' language model."""
     prompt = f"""
     Task: Improve the following transcription
     Instructions:
@@ -67,17 +132,11 @@ def improve_transcription(transcription: str) -> str:
     Improved transcription:
     """
 
-    completion = groq_client.chat.completions.create(
-        model="meta-llama/llama-4-maverick-17b-128e-instruct",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-    )
-
-    return completion.choices[0].message.content
+    return cerebras_chat_completion(prompt, temperature=0.3)
 
 
 def generate_summary(transcription: str) -> str:
-    """Generate a summary of the transcription using Groq's language model."""
+    """Generate a summary of the transcription using Cerebras' language model."""
     prompt = f"""
     Task: Summarize the following transcription
     Instructions:
@@ -95,13 +154,7 @@ def generate_summary(transcription: str) -> str:
     Summary:
     """
 
-    completion = groq_client.chat.completions.create(
-        model="meta-llama/llama-4-maverick-17b-128e-instruct",
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.5,
-    )
-
-    return completion.choices[0].message.content
+    return cerebras_chat_completion(prompt, temperature=0.5)
 
 
 async def process_audio(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -156,8 +209,10 @@ def main() -> None:
     """Set up and run the bot."""
     if not TELEGRAM_BOT_TOKEN:
         raise ValueError("TELEGRAM_BOT_TOKEN is not set in the .env file")
-    if not os.getenv("GROQ_API_KEY"):
+    if not GROQ_API_KEY:
         raise ValueError("GROQ_API_KEY is not set in the .env file")
+    if not CEREBRAS_API_KEY:
+        raise ValueError("CEREBRAS_API_KEY is not set in the .env file")
 
     application = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
 
