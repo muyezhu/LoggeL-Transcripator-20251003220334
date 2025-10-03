@@ -1,18 +1,19 @@
 # Transcripator (Telegram Audio Transcription Bot)
 
-This is a Telegram bot that transcribes, improves, and summarizes voice messages or audio files sent by users. The bot uses the Groq API for transcription and text improvement.
+This is a Telegram bot that transcribes, improves, and summarizes voice messages or audio files sent by users. The bot uses the Groq API for audio transcription and Cerebras API for text improvement and summarization.
 
 ## Features
 
-- Transcribes audio files and voice messages.
-- Improves the transcription for readability.
-- Generates a concise summary of the transcription.
+- Transcribes audio files and voice messages using Groq's Whisper model
+- Improves the transcription for readability using Cerebras LLM
+- Generates a concise summary of the transcription using Cerebras LLM
 
 ## Requirements
 
 - Python 3.10+
 - Telegram Bot API token
-- Groq API key
+- Groq API key (for audio transcription)
+- Cerebras API key (for text processing)
 
 ## Installation
 
@@ -37,10 +38,16 @@ This is a Telegram bot that transcribes, improves, and summarizes voice messages
    pip install -r requirements.txt
    ```
 
-4. Create a `.env` file in the project directory and add your Telegram Bot API token and Groq API key:
+4. Create a `.env` file in the project directory and add your API keys:
    ```env
    TELEGRAM_BOT_TOKEN=your_telegram_bot_token
    GROQ_API_KEY=your_groq_api_key
+   CEREBRAS_API_KEY=your_cerebras_api_key
+   ```
+   
+   You can copy `.env.example` as a template:
+   ```sh
+   cp .env.example .env
    ```
 
 ## Usage
@@ -57,9 +64,10 @@ This is a Telegram bot that transcribes, improves, and summarizes voice messages
 
 - `main.py`: The main script that initializes the bot and handles incoming messages.
   - `start`: Sends a welcome message to the user.
-  - `transcribe_audio`: Transcribes the audio file using the Groq API.
-  - `improve_transcription`: Improves the transcription for readability.
-  - `generate_summary`: Generates a summary of the transcription.
+  - `transcribe_audio`: Transcribes the audio file using the Groq API directly (without SDK).
+  - `call_cerebras_api`: Makes direct API calls to Cerebras for text processing.
+  - `improve_transcription`: Improves the transcription for readability using Cerebras API.
+  - `generate_summary`: Generates a summary of the transcription using Cerebras API.
   - `process_audio`: Processes the incoming audio file or voice message.
   - `main`: Initializes the bot and sets up the command and message handlers.
 
